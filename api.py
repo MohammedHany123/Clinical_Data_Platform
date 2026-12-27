@@ -60,6 +60,9 @@ def serve(db, port=8000):
     con = duckdb.connect(db, read_only=True)
 
     class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass  # request URLs can contain identifiers, so log nothing
+
         def do_GET(self):
             url = urlsplit(self.path)
             pairs = parse_qsl(url.query, keep_blank_values=True)

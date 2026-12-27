@@ -12,6 +12,16 @@ REQUIRED = {
     "medications": ["START", "STOP", "PATIENT", "CODE", "DESCRIPTION"],
     "observations": ["DATE", "PATIENT", "CODE", "DESCRIPTION", "VALUE", "UNITS", "TYPE"],
 }
+BLANK_DISPOSITIONS = {
+    "patients": {"Id": "rejected", "BIRTHDATE": "rejected",
+                 "DEATHDATE": "kept", "GENDER": "kept"},
+    "conditions": {"START": "rejected", "STOP": "kept", "PATIENT": "rejected",
+                   "CODE": "rejected", "DESCRIPTION": "kept"},
+    "medications": {"START": "rejected", "STOP": "kept", "PATIENT": "rejected",
+                    "CODE": "rejected", "DESCRIPTION": "kept"},
+    "observations": {"DATE": "rejected", "PATIENT": "rejected", "CODE": "rejected",
+                     "DESCRIPTION": "kept", "VALUE": "rejected", "UNITS": "kept"},
+}
 DATE_RE = r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$"
 MIN_GROUP = 10
 
@@ -79,18 +89,38 @@ def reject(con, table, condition, reason):
 def ingest(con, folder):
     con.execute("CREATE TABLE rejects (source VARCHAR, row_no BIGINT, reason VARCHAR)")
     con.execute("CREATE TABLE fixes (source VARCHAR, row_no BIGINT, action VARCHAR)")
+    con.execute("""CREATE TABLE blank_counts
+                   (source VARCHAR, column_name VARCHAR, blank_count BIGINT,
+                    disposition VARCHAR)""")
     for table, needed in REQUIRED.items():
-        path = str(folder / f"{table}.csv").replace("'", "''")
-        con.execute(f"""CREATE TABLE {table} AS
-            SELECT row_number() OVER () AS row_no, *
-            FROM read_csv('{path}', header=true, all_varchar=true, delim=',',
-                          quote='"', escape='"', store_rejects=true,
-                          rejects_table='bad_{table}', rejects_scan='scan_{table}')""")
+        source_path = folder / f"{table}.csv"
+        path = str(source_path).replace("'", "''")
+        try:
+            con.execute(f"""CREATE TABLE {table} AS
+                SELECT row_number() OVER () AS row_no, *
+                FROM read_csv('{path}', header=true, all_varchar=true, delim=',',
+                              quote='"', escape='"',
+                              store_rejects=true, rejects_table='bad_{table}',
+                              rejects_scan='scan_{table}')""")
+        except duckdb.InvalidInputException:
+            raise SystemExit(
+                f"Could not parse {source_path.name}; no row content shown"
+            ) from None
         cols = [r[0] for r in con.execute(f"DESCRIBE {table}").fetchall()]
         missing = set(needed) - set(cols)
         if missing:
             raise SystemExit(f"{table}.csv is missing columns: {sorted(missing)}")
-        con.execute(f"INSERT INTO rejects SELECT '{table}', line, 'malformed CSV line' "
+        for col in cols:
+            if col == "row_no":
+                continue
+            count = con.execute(
+                f"""SELECT count(*) FROM {table}
+                    WHERE nullif(trim("{col}"), '') IS NULL"""
+            ).fetchone()[0]
+            disposition = BLANK_DISPOSITIONS.get(table, {}).get(col, "replaced" if col in IDENTIFIERS[table] else "not published")
+            con.execute("INSERT INTO blank_counts VALUES (?, ?, ?, ?)",
+                        [table, col, count, disposition])
+        con.execute(f"INSERT INTO rejects SELECT DISTINCT '{table}', line, 'malformed CSV line' "
                     f"FROM bad_{table}")
         # Exact repeats across every original column: keep the first one.
         group = ", ".join(f'"{c}"' for c in cols if c != "row_no")
@@ -168,8 +198,30 @@ def clean_labs(con):
     return converted
 
 
+# Identifying source columns -> name of the made-up ID that replaces each one.
+IDENTIFIERS = {
+    "patients": {"SSN": "ssn_id", "DRIVERS": "drivers_id", "PASSPORT": "passport_id",
+                 "FIRST": "first_name_id", "LAST": "last_name_id",
+                 "MAIDEN": "maiden_name_id", "ADDRESS": "address_id"},
+    "conditions": {"ENCOUNTER": "encounter_id"},
+    "medications": {"ENCOUNTER": "encounter_id", "PAYER": "payer_id"},
+    "observations": {"ENCOUNTER": "encounter_id"},
+}
+
+
+def replaced(con, table, alias):
+    """SQL for the made-up ID columns, for whichever identifiers the file has."""
+    have = {r[0] for r in con.execute(f"DESCRIBE {table}").fetchall()}
+    return "".join(f", token('{name}', {alias}.\"{col}\") AS {name}"
+                   for col, name in IDENTIFIERS[table].items() if col in have)
+
+
 def pseudonymize(con, key):
     """Made-up patient IDs, plus one date offset per patient (1-365 days back)."""
+    secret = hmac.new(key, b"identifiers", hashlib.sha256).hexdigest()
+    con.execute(f"""CREATE MACRO token(kind, value) AS
+        CASE WHEN nullif(trim(value), '') IS NOT NULL
+             THEN kind || '_' || substr(sha256('{secret}' || kind || value), 1, 16) END""")
     con.execute("CREATE TABLE ids (raw VARCHAR, pid VARCHAR, shift INTEGER)")
     rows = []
     for (raw,) in con.execute("SELECT Id FROM patients").fetchall():
@@ -197,17 +249,17 @@ def publish(con, out):
     con.execute(f"ATTACH '{target}' AS clean")
     con.execute(f"""CREATE TABLE clean.patients AS
         SELECT i.pid AS patient_id, {shifted('p.BIRTHDATE')} AS birth_date,
-               {shifted('p.DEATHDATE')} AS death_date, p.GENDER AS gender
+               {shifted('p.DEATHDATE')} AS death_date, p.GENDER AS gender{replaced(con, 'patients', 'p')}
         FROM patients p JOIN ids i ON i.raw = p.Id""")
     con.execute(f"""CREATE TABLE clean.conditions AS
         SELECT i.pid AS patient_id, {shifted('e.START')} AS start_date,
                {shifted('e.STOP')} AS stop_date, trim(e.CODE) AS code,
-               e.DESCRIPTION AS description
+               e.DESCRIPTION AS description{replaced(con, 'conditions', 'e')}
         FROM conditions e JOIN ids i ON i.raw = e.PATIENT""")
     con.execute(f"""CREATE TABLE clean.medications AS
         SELECT i.pid AS patient_id, {shifted('e.START')} AS start_date,
                {shifted('e.STOP')} AS stop_date, trim(e.CODE) AS code,
-               d.generic AS generic_name, {age} AS age_at_start
+               d.generic AS generic_name, {age} AS age_at_start{replaced(con, 'medications', 'e')}
         FROM medications e JOIN ids i ON i.raw = e.PATIENT
         JOIN patients p ON p.Id = e.PATIENT
         JOIN drugs d ON d.description IS NOT DISTINCT FROM e.DESCRIPTION""")
@@ -219,12 +271,24 @@ def publish(con, out):
         SELECT i.pid AS patient_id, {shifted('e.DATE')} AS obs_date, trim(e.CODE) AS code,
                e.DESCRIPTION AS description,
                CASE WHEN e.TYPE = 'numeric' THEN CAST(e.VALUE AS DOUBLE) END AS value_num,
-               c.VALUE AS value_text, trim(e.UNITS) AS unit
+               c.VALUE AS value_text, trim(e.UNITS) AS unit{replaced(con, 'observations', 'e')}
         FROM observations e JOIN ids i ON i.raw = e.PATIENT
         LEFT JOIN common_text c ON c.CODE = e.CODE AND c.VALUE = e.VALUE
              AND e.TYPE IS DISTINCT FROM 'numeric'""")
     con.execute("CREATE TABLE clean.rejects AS SELECT * FROM rejects")
     con.execute("CREATE TABLE clean.fixes AS SELECT * FROM fixes")
+
+
+def validate_output_path(data, out):
+    data_dir = Path(data).resolve()
+    output = Path(out).resolve()
+    if output.suffix.lower() == ".csv":
+        raise SystemExit("Output path cannot be a CSV file")
+    try:
+        output.relative_to(data_dir)
+    except ValueError:
+        return
+    raise SystemExit("Output path cannot be inside the data folder")
 
 
 ANSWER_SQL = """
@@ -243,6 +307,7 @@ WHERE f.age >= 18
 
 
 def run(data, out, key_file=".pseudonym_key"):
+    validate_output_path(data, out)
     con = duckdb.connect()
     ingest(con, Path(data))
     clean_patients(con)
@@ -261,6 +326,30 @@ def run(data, out, key_file=".pseudonym_key"):
     for row in con.execute("SELECT source, action, count(*) FROM fixes "
                            "GROUP BY 1, 2 ORDER BY 1, 2").fetchall():
         print("  %s | %s | %d" % row)
+    mixed_units = con.execute("""
+        SELECT CODE
+        FROM observations
+        WHERE TYPE = 'numeric'
+        GROUP BY CODE
+        HAVING count(*) FILTER (WHERE nullif(trim(UNITS), '') IS NULL) > 0
+           AND count(*) FILTER (WHERE nullif(trim(UNITS), '') IS NOT NULL) > 0
+        ORDER BY CODE
+    """).fetchall()
+    print("Numeric codes mixing blank and nonblank units:",
+          ", ".join(row[0] for row in mixed_units) if mixed_units else "none")
+    print("Unitless observation rows (kept unchanged):")
+    for code, count in con.execute("""
+        SELECT CODE, count(*) FROM observations
+        WHERE nullif(trim(UNITS), '') IS NULL
+        GROUP BY CODE ORDER BY CODE
+    """).fetchall():
+        print(f"  {code} | {count}")
+    print("Blank input cells (table | column | count | disposition):")
+    for row in con.execute("""
+        SELECT source, column_name, blank_count, disposition
+        FROM blank_counts ORDER BY source, column_name
+    """).fetchall():
+        print("  %s | %s | %d | %s" % row)
     print(f"HbA1c rows converted to %: {converted}")
     n = con.execute(ANSWER_SQL).fetchone()[0]
     print("Answer:", n if n >= MIN_GROUP else f"suppressed (under {MIN_GROUP})")
