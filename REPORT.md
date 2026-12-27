@@ -31,3 +31,4 @@
 - The first cross-check crashed on an impossible date: it now skips invalid dates.
 - The agent turned off strict CSV parsing, which silently cut extra fields: rejected and reverted.
 - The audit marked blank units as a failure: rejected, because those codes are consistently unitless.
+- In this final review, the agent found that `--out` could overwrite non-CSV files; it limited output paths to `.duckdb` and added a regression test.

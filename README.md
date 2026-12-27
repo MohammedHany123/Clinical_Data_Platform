@@ -12,6 +12,8 @@ Put the four CSV files in `data/` (not included in this repo).
     pytest -v                                           # bad-input tests
     python api.py clean.duckdb                          # count API on 127.0.0.1:8000
 
+The pipeline output path must end in `.duckdb`; it cannot be a CSV or be inside the input folder.
+
 ## API
     /count?diagnosis=44054006
     /count?drug=metformin&lab=4548-4&above=5.7&gender=F

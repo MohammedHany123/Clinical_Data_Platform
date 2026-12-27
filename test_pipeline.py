@@ -113,15 +113,20 @@ def test_output_path_cannot_overwrite_csv_or_data(tmp_path):
     original = patient_file.read_bytes()
     csv_output = tmp_path / "existing.csv"
     csv_output.write_text("keep")
+    other_output = tmp_path / "notes.md"
+    other_output.write_text("keep")
 
     with pytest.raises(SystemExit, match="cannot be a CSV file"):
         pipeline.run(data_dir, csv_output, tmp_path / "key")
+    with pytest.raises(SystemExit, match="must end in .duckdb"):
+        pipeline.run(data_dir, other_output, tmp_path / "key")
     with pytest.raises(SystemExit, match="inside the data folder"):
         pipeline.run(data_dir, data_dir / "result.duckdb", tmp_path / "key")
     with pytest.raises(SystemExit, match="cannot be a CSV file"):
         pipeline.run(data_dir, patient_file, tmp_path / "key")
 
     assert csv_output.read_text() == "keep"
+    assert other_output.read_text() == "keep"
     assert patient_file.read_bytes() == original
 
 

@@ -285,6 +285,8 @@ def validate_output_path(data, out):
     output = Path(out).resolve()
     if output.suffix.lower() == ".csv":
         raise SystemExit("Output path cannot be a CSV file")
+    if output.suffix.lower() != ".duckdb":
+        raise SystemExit("Output path must end in .duckdb")
     try:
         output.relative_to(data_dir)
     except ValueError:
