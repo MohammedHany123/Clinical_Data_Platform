@@ -18,3 +18,7 @@ The pipeline output path must end in `.duckdb`; it cannot be a CSV or be inside 
     /count?diagnosis=44054006
     /count?drug=metformin&lab=4548-4&above=5.7&gender=F
 Counts only. Results under 10 (including 0) are refused. Filters are not ordered in time.
+
+## Live demo (made-up data)
+https://clinical-data-platform.onrender.com/count?diagnosis=44054006
+The answer of 66 comes from the hackathon dataset, run locally.
