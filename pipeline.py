@@ -202,7 +202,8 @@ def clean_labs(con):
 IDENTIFIERS = {
     "patients": {"SSN": "ssn_id", "DRIVERS": "drivers_id", "PASSPORT": "passport_id",
                  "FIRST": "first_name_id", "LAST": "last_name_id",
-                 "MAIDEN": "maiden_name_id", "ADDRESS": "address_id"},
+                 "MAIDEN": "maiden_name_id", "PREFIX": "prefix_id",
+                 "SUFFIX": "suffix_id", "ADDRESS": "address_id"},
     "conditions": {"ENCOUNTER": "encounter_id"},
     "medications": {"ENCOUNTER": "encounter_id", "PAYER": "payer_id"},
     "observations": {"ENCOUNTER": "encounter_id"},

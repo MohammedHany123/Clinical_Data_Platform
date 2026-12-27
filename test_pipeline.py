@@ -7,7 +7,8 @@ import api, pipeline
 
 MET = "24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet"
 HEADERS = {
-    "patients": "Id,BIRTHDATE,DEATHDATE,GENDER,FIRST",
+    "patients": "Id,BIRTHDATE,DEATHDATE,GENDER,PREFIX,FIRST,LAST,SUFFIX,MAIDEN,"
+                "ADDRESS,SSN,DRIVERS,PASSPORT",
     "conditions": "START,STOP,PATIENT,CODE,DESCRIPTION",
     "medications": "START,STOP,PATIENT,CODE,DESCRIPTION",
     "observations": "DATE,PATIENT,CODE,DESCRIPTION,VALUE,UNITS,TYPE",
@@ -23,7 +24,9 @@ def write_inputs(tmp_path, extra_labs=(), base_lab_date="2011-03-02T01:00:00Z"):
     data_dir.mkdir(exist_ok=True)
     ids = [f"raw{i}" for i in range(12)]
     rows = {
-        "patients": [[i, "1960-02-29", "", "F", "Secretname"] for i in ids],
+        "patients": [[i, "1960-02-29", "", "F", "PrefixMarker", "Secretname",
+                      "LastMarker", "SuffixMarker", "MaidenMarker", "AddressMarker",
+                      "SSNMarker", "DriverMarker", "PassportMarker"] for i in ids],
         "conditions": [["2010-01-01", "", i, "44054006", "Diabetes"] for i in ids],
         "medications": [["2011-03-01T23:00:00Z", "", i, "860975", MET] for i in ids],
         "observations": [lab(i, base_lab_date, "6.5") for i in ids] + list(extra_labs),
@@ -76,6 +79,8 @@ def test_blank_field_counts_include_dispositions(tmp_path, capsys):
     assert "patients | DEATHDATE | 12 | kept" in output
     assert "conditions | STOP | 12 | kept" in output
     assert "patients | FIRST | 0 | replaced" in output
+    assert "patients | PREFIX | 0 | replaced" in output
+    assert "patients | SUFFIX | 0 | replaced" in output
 
 
 def test_malformed_csv_line_is_logged_once(tmp_path):
@@ -170,9 +175,17 @@ def test_injection_text_is_treated_as_a_value(tmp_path):
 
 def test_no_identifiers_in_output(tmp_path):
     con, _ = build(tmp_path)
+    patient_columns = {
+        row[0] for row in con.execute("DESCRIBE patients").fetchall()
+    }
+    assert {"prefix_id", "suffix_id"} <= patient_columns
+    sentinels = (
+        "raw", "PrefixMarker", "Secretname", "LastMarker", "SuffixMarker",
+        "MaidenMarker", "AddressMarker", "SSNMarker", "DriverMarker", "PassportMarker",
+    )
     for (table,) in con.execute("SHOW TABLES").fetchall():
         text = str(con.execute(f"SELECT * FROM {table}").fetchall())
-        assert "raw" not in text and "Secretname" not in text
+        assert not any(value in text for value in sentinels)
 
 def test_extra_field_is_rejected_not_truncated(tmp_path):
     data_dir = write_inputs(tmp_path)
