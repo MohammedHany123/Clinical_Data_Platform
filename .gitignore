@@ -1,0 +1,7 @@
+.github/
+data/
+.venv/
+*.duckdb
+.pseudonym_key
+__pycache__/
+.pytest_cache/

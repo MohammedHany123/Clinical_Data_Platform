@@ -1,1 +1,18 @@
-# Clinical_Data_Platform
+# Mini Clinical Data Platform
+
+## Setup
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+Put the four CSV files in `data/` (not included in this repo).
+
+## Run
+    python pipeline.py --data data --out clean.duckdb   # build, report, answer
+    python crosscheck.py data                           # independent recalculation
+    pytest -v                                           # bad-input tests
+    python api.py clean.duckdb                          # count API on 127.0.0.1:8000
+
+## API
+    /count?diagnosis=44054006
+    /count?drug=metformin&lab=4548-4&above=5.7&gender=F
+Counts only. Results under 10 (including 0) are refused. Filters are not ordered in time.
