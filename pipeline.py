@@ -12,6 +12,12 @@ REQUIRED = {
     "medications": ["START", "STOP", "PATIENT", "CODE", "DESCRIPTION"],
     "observations": ["DATE", "PATIENT", "CODE", "DESCRIPTION", "VALUE", "UNITS", "TYPE"],
 }
+DATE_COLUMNS = {
+    "patients": ("BIRTHDATE", "DEATHDATE"),
+    "conditions": ("START", "STOP"),
+    "medications": ("START", "STOP"),
+    "observations": ("DATE",),
+}
 BLANK_DISPOSITIONS = {
     "patients": {"Id": "rejected", "BIRTHDATE": "rejected",
                  "DEATHDATE": "kept", "GENDER": "kept"},
@@ -234,6 +240,11 @@ def pseudonymize(con, key):
     drugs = con.execute("SELECT DISTINCT DESCRIPTION FROM medications").fetchall()
     con.executemany("INSERT INTO drugs VALUES (?, ?)",
                     [(d, generic_name(d)) for (d,) in drugs])
+    generic_normalized = con.execute("""SELECT count(*)
+        FROM medications m JOIN drugs d
+          ON d.description IS NOT DISTINCT FROM m.DESCRIPTION
+        WHERE lower(trim(coalesce(m.DESCRIPTION, ''))) IS DISTINCT FROM d.generic""").fetchone()[0]
+    return generic_normalized
 
 
 def publish(con, out):
@@ -318,7 +329,7 @@ def run(data, out, key_file=".pseudonym_key"):
                        ("observations", "DATE")]:
         clean_events(con, table, col)
     converted = clean_labs(con)
-    pseudonymize(con, load_key(Path(key_file)))
+    generic_normalized = pseudonymize(con, load_key(Path(key_file)))
     publish(con, out)
 
     print("Removed rows:")
@@ -329,6 +340,19 @@ def run(data, out, key_file=".pseudonym_key"):
     for row in con.execute("SELECT source, action, count(*) FROM fixes "
                            "GROUP BY 1, 2 ORDER BY 1, 2").fetchall():
         print("  %s | %s | %d" % row)
+    print(f"Medication rows with generic-name normalization: {generic_normalized}")
+    print("Date-normalized rows (retained rows | timestamp rows):")
+    for table, columns in DATE_COLUMNS.items():
+        has_timestamp = " OR ".join(
+            f"strpos(trim(\"{column}\"), 'T') > 0" for column in columns
+        )
+        retained = con.execute(
+            f"SELECT count(*) FROM {table}"
+        ).fetchone()[0]
+        timestamps = con.execute(
+            f"SELECT count(*) FROM {table} WHERE {has_timestamp}"
+        ).fetchone()[0]
+        print(f"  {table} | {retained} | {timestamps}")
     mixed_units = con.execute("""
         SELECT CODE
         FROM observations

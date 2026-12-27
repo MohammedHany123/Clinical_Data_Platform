@@ -14,6 +14,10 @@ Put the four CSV files in `data/` (not included in this repo).
 
 The pipeline output path must end in `.duckdb`; it cannot be a CSV or be inside the input folder.
 
+## Short terminal demo
+Run the pipeline to show the answer, `pytest -v` to show the bad-input cases,
+and `python crosscheck.py data` to independently confirm the answer.
+
 ## API
     /count?diagnosis=44054006
     /count?drug=metformin&lab=4548-4&above=5.7&gender=F

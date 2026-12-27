@@ -73,6 +73,20 @@ def test_large_count_is_allowed(tmp_path):
     assert api.count(con, {"drug": "metformin"}) == (200, {"patients": 12})
 
 
+def test_generic_drug_normalization_is_counted(tmp_path, capsys):
+    con, answer = build(tmp_path)
+    output = capsys.readouterr().out
+    assert "Medication rows with generic-name normalization: 12" in output
+    assert "  patients | 12 | 0\n" in output
+    assert "  conditions | 12 | 0\n" in output
+    assert "  medications | 12 | 12\n" in output
+    assert "  observations | 12 | 12\n" in output
+    assert con.execute(
+        "SELECT count(*) FROM fixes WHERE action = 'generic drug name normalized'"
+    ).fetchone()[0] == 0
+    assert answer == 12
+
+
 def test_blank_field_counts_include_dispositions(tmp_path, capsys):
     build(tmp_path)
     output = capsys.readouterr().out
