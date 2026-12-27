@@ -7,6 +7,7 @@ import json, math, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qsl, urlsplit
 import duckdb
+import os
 
 MIN_GROUP = 10
 ALLOWED = {"diagnosis", "drug", "lab", "above", "below", "gender"}
@@ -79,8 +80,9 @@ def serve(db, port=8000):
             self.wfile.write(json.dumps(body).encode())
 
     print(f"Listening on http://127.0.0.1:{port}/count")
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
-
+    host = "0.0.0.0" if "PORT" in os.environ else "127.0.0.1"
+    port = int(os.environ.get("PORT", port))
+    HTTPServer((host, port), Handler).serve_forever()
 
 if __name__ == "__main__":
     serve(sys.argv[1] if len(sys.argv) > 1 else "clean.duckdb")
