@@ -12,6 +12,8 @@
 | Globulin unit corrections (g/L label on g/dL values) | 12,773 |
 | HbA1c converted from mmol/mol | 0 |
 
+**Why.** Timestamps are cut to the date as written, with no time-zone conversion, because the question uses calendar dates. Repeats are removed only when every column matches, so no information is lost. A blank STOP or death date can mean ongoing or alive, so those rows are kept. A bad STOP does not make the START wrong, so only STOP is blanked. Unknown patients and impossible dates are rejected because they cannot be trusted; this dataset had none.
+
 **Blanks.** Kept: death date 2,000; condition STOP 22,007; medication STOP 11,819; units 51,831 (19 unitless text codes, mostly smoking status; no numeric code mixes blank and non-blank units). Blank identifiers stay blank: encounter 69,531; passport 104; licence 55; maiden name 2,424; suffix 3,477; prefix 60. Not published: reason code and description 83,270 each; ZIP 1,660; marital 292. The pipeline prints the full breakdown.
 
 **Bad inputs tested.** Wrong unit, impossible date, pre-birth date, unknown patient and implausible HbA1c are rejected with a reason. Short or over-long CSV lines are logged. A same-day HbA1c is not counted. Narrow queries and injection text are refused.
